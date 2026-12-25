@@ -5,6 +5,8 @@ import { Link } from '../components/Link';
 import { COMPANY } from '../data/company';
 import { useRouter } from '../hooks/useRouter';
 import { useDocumentMeta } from '../hooks/useDocumentMeta';
+import { submitFormInquiry } from '../lib/submitInquiry';
+import type { DeliveredVia } from '../lib/submitInquiry';
 
 interface ContactErrors {
   fullName?: string;
@@ -39,7 +41,7 @@ export function ContactPage() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     referenceId: string;
-    deliveredVia: 'email' | 'pending_activation' | 'recorded';
+    deliveredVia: DeliveredVia;
     mailtoHref: string;
   } | null>(null);
 
@@ -100,57 +102,62 @@ export function ContactPage() {
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          email: email.trim(),
-          company: company.trim(),
-          subject: subject.trim(),
-          message: message.trim(),
+      const trimmedName = fullName.trim();
+      const trimmedEmail = email.trim();
+      const trimmedCompany = company.trim();
+      const trimmedSubject = subject.trim();
+      const trimmedMessage = message.trim();
+
+      const result = await submitFormInquiry({
+        apiEndpoint: '/api/contact',
+        prefix: 'INQ',
+        recipientEmail: COMPANY.businessEmail,
+        apiPayload: {
+          fullName: trimmedName,
+          email: trimmedEmail,
+          company: trimmedCompany,
+          subject: trimmedSubject,
+          message: trimmedMessage,
           consent,
           website,
           formStartedAt: formStartedAtRef.current,
-        }),
+        },
+        fallbackSubject: trimmedSubject,
+        fallbackReplyTo: trimmedEmail,
+        fallbackFields: {
+          Submitted: new Date().toISOString(),
+          'Full Name': trimmedName,
+          Email: trimmedEmail,
+          ...(trimmedCompany ? { Company: trimmedCompany } : {}),
+          Subject: trimmedSubject,
+          Message: trimmedMessage,
+        },
       });
-      const data = (await response.json()) as {
-        ok?: boolean;
-        referenceId?: string;
-        deliveredVia?: 'email' | 'pending_activation' | 'recorded';
-        error?: string;
-        fieldErrors?: ContactErrors;
-      };
 
-      if (!response.ok || !data.ok || !data.referenceId) {
-        if (data.fieldErrors) setErrors(data.fieldErrors);
-        setServerError(data.error || 'Unable to submit your inquiry right now. Please try again.');
+      if (!result.ok) {
+        if (result.fieldErrors) setErrors(result.fieldErrors as ContactErrors);
+        setServerError(result.error);
         return;
       }
 
       const submittedBody = [
-        `Reference: ${data.referenceId}`,
-        `Name: ${fullName.trim()}`,
-        `Email: ${email.trim()}`,
-        company.trim() ? `Company: ${company.trim()}` : null,
+        `Reference: ${result.referenceId}`,
+        `Name: ${trimmedName}`,
+        `Email: ${trimmedEmail}`,
+        trimmedCompany ? `Company: ${trimmedCompany}` : null,
         '',
-        message.trim(),
+        trimmedMessage,
       ]
         .filter((line): line is string => line !== null)
         .join('\n');
 
       const mailtoHref = `mailto:${COMPANY.businessEmail}?subject=${encodeURIComponent(
-        `[${data.referenceId}] ${subject.trim()}`
+        `[${result.referenceId}] ${trimmedSubject}`
       )}&body=${encodeURIComponent(submittedBody)}`;
 
       setConfirmation({
-        referenceId: data.referenceId,
-        deliveredVia:
-          data.deliveredVia === 'email'
-            ? 'email'
-            : data.deliveredVia === 'pending_activation'
-              ? 'pending_activation'
-              : 'recorded',
+        referenceId: result.referenceId,
+        deliveredVia: result.deliveredVia,
         mailtoHref,
       });
       setFullName('');
@@ -161,8 +168,6 @@ export function ContactPage() {
       setConsent(false);
       setWebsite('');
       setErrors({});
-    } catch {
-      setServerError('A network error occurred while submitting your inquiry. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -354,7 +359,15 @@ export function ContactPage() {
                       className="flex items-start gap-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-[14px] text-[#991B1B]"
                     >
                       <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                      <span>{serverError}</span>
+                      <div className="space-y-1">
+                        <p>{serverError}</p>
+                        <a
+                          href={`mailto:${COMPANY.businessEmail}`}
+                          className="inline-block font-semibold underline hover:text-[#7F1D1D]"
+                        >
+                          Open email to {COMPANY.businessEmail}
+                        </a>
+                      </div>
                     </div>
                   )}
 

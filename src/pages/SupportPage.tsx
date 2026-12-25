@@ -4,6 +4,8 @@ import { CheckCircle2, Mail, AlertCircle, LifeBuoy, Bug, MessageSquare, ShieldCh
 import { Link } from '../components/Link';
 import { COMPANY } from '../data/company';
 import { useDocumentMeta } from '../hooks/useDocumentMeta';
+import { submitFormInquiry } from '../lib/submitInquiry';
+import type { DeliveredVia } from '../lib/submitInquiry';
 
 const SUPPORT_TOPICS = [
   {
@@ -82,7 +84,7 @@ export function SupportPage() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     referenceId: string;
-    deliveredVia: 'email' | 'pending_activation' | 'recorded';
+    deliveredVia: DeliveredVia;
     mailtoHref: string;
   } | null>(null);
 
@@ -108,57 +110,60 @@ export function SupportPage() {
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/support', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productName: productName.trim(),
+      const supportRecipient = COMPANY.supportEmail || COMPANY.businessEmail;
+      const trimmedProduct = productName.trim();
+      const trimmedEmail = email.trim();
+      const trimmedMessage = message.trim();
+
+      const result = await submitFormInquiry({
+        apiEndpoint: '/api/support',
+        prefix: 'SUP',
+        recipientEmail: supportRecipient,
+        apiPayload: {
+          productName: trimmedProduct,
           platform,
-          email: email.trim(),
+          email: trimmedEmail,
           category,
-          message: message.trim(),
+          message: trimmedMessage,
           consent,
           website,
           formStartedAt: formStartedAtRef.current,
-        }),
+        },
+        fallbackSubject: `${category} — ${trimmedProduct}`,
+        fallbackReplyTo: trimmedEmail,
+        fallbackFields: {
+          Submitted: new Date().toISOString(),
+          Product: trimmedProduct,
+          Platform: platform,
+          Category: category,
+          Email: trimmedEmail,
+          Message: trimmedMessage,
+        },
       });
-      const data = (await response.json()) as {
-        ok?: boolean;
-        referenceId?: string;
-        deliveredVia?: 'email' | 'pending_activation' | 'recorded';
-        error?: string;
-        fieldErrors?: SupportErrors;
-      };
 
-      if (!response.ok || !data.ok || !data.referenceId) {
-        if (data.fieldErrors) setErrors(data.fieldErrors);
-        setServerError(data.error || 'Unable to submit your support request right now.');
+      if (!result.ok) {
+        if (result.fieldErrors) setErrors(result.fieldErrors as SupportErrors);
+        setServerError(result.error);
         return;
       }
 
-      const supportRecipient = COMPANY.supportEmail || COMPANY.businessEmail;
       const submittedBody = [
-        `Reference: ${data.referenceId}`,
-        `Product: ${productName.trim()}`,
+        `Reference: ${result.referenceId}`,
+        `Product: ${trimmedProduct}`,
         `Platform: ${platform}`,
         `Category: ${category}`,
-        `Email: ${email.trim()}`,
+        `Email: ${trimmedEmail}`,
         '',
-        message.trim(),
+        trimmedMessage,
       ].join('\n');
 
       const mailtoHref = `mailto:${supportRecipient}?subject=${encodeURIComponent(
-        `[${data.referenceId}] ${category} — ${productName.trim()}`
+        `[${result.referenceId}] ${category} — ${trimmedProduct}`
       )}&body=${encodeURIComponent(submittedBody)}`;
 
       setConfirmation({
-        referenceId: data.referenceId,
-        deliveredVia:
-          data.deliveredVia === 'email'
-            ? 'email'
-            : data.deliveredVia === 'pending_activation'
-              ? 'pending_activation'
-              : 'recorded',
+        referenceId: result.referenceId,
+        deliveredVia: result.deliveredVia,
         mailtoHref,
       });
       setProductName('');
@@ -167,8 +172,6 @@ export function SupportPage() {
       setConsent(false);
       setWebsite('');
       setErrors({});
-    } catch {
-      setServerError('A network error occurred while submitting your request. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -317,7 +320,15 @@ export function SupportPage() {
                       className="flex items-start gap-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-[14px] text-[#991B1B]"
                     >
                       <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                      <span>{serverError}</span>
+                      <div className="space-y-1">
+                        <p>{serverError}</p>
+                        <a
+                          href={`mailto:${COMPANY.supportEmail || COMPANY.businessEmail}`}
+                          className="inline-block font-semibold underline hover:text-[#7F1D1D]"
+                        >
+                          Open email to {COMPANY.supportEmail || COMPANY.businessEmail}
+                        </a>
+                      </div>
                     </div>
                   )}
 
